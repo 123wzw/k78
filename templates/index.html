@@ -1,0 +1,884 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SHAP 模型解释器</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/shapjs@0.1.0/dist/shapjs.min.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+            color: #333;
+        }
+        .container { max-width: 1400px; margin: 0 auto; }
+        .header {
+            text-align: center;
+            color: white;
+            margin-bottom: 30px;
+        }
+        .header h1 { font-size: 2.5rem; margin-bottom: 10px; }
+        .header p { font-size: 1.1rem; opacity: 0.9; }
+        .card {
+            background: white;
+            border-radius: 16px;
+            padding: 25px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.15);
+            margin-bottom: 25px;
+        }
+        .card h2 {
+            font-size: 1.4rem;
+            margin-bottom: 20px;
+            color: #333;
+            border-left: 4px solid #667eea;
+            padding-left: 12px;
+        }
+        .upload-area {
+            display: flex;
+            gap: 20px;
+            flex-wrap: wrap;
+            margin-bottom: 20px;
+        }
+        .upload-group {
+            flex: 1;
+            min-width: 280px;
+            border: 2px dashed #ccc;
+            border-radius: 12px;
+            padding: 20px;
+            text-align: center;
+            transition: all 0.3s;
+            cursor: pointer;
+        }
+        .upload-group:hover { border-color: #667eea; background: #f8f9ff; }
+        .upload-group input[type="file"] { display: none; }
+        .upload-group label {
+            cursor: pointer;
+            display: block;
+        }
+        .upload-group .icon { font-size: 2.5rem; margin-bottom: 8px; }
+        .upload-group .file-name {
+            margin-top: 10px;
+            font-size: 0.85rem;
+            color: #666;
+            word-break: break-all;
+        }
+        .status-badge {
+            display: inline-block;
+            padding: 4px 12px;
+            border-radius: 20px;
+            font-size: 0.8rem;
+            margin-left: 10px;
+        }
+        .status-ok { background: #d4edda; color: #155724; }
+        .status-warn { background: #fff3cd; color: #856404; }
+        .status-err { background: #f8d7da; color: #721c24; }
+        .btn {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            padding: 12px 28px;
+            border-radius: 8px;
+            font-size: 1rem;
+            cursor: pointer;
+            transition: all 0.3s;
+            margin-right: 10px;
+        }
+        .btn:hover { transform: translateY(-2px); box-shadow: 0 5px 20px rgba(102,126,234,0.4); }
+        .btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; box-shadow: none; }
+        .btn-secondary {
+            background: #6c757d;
+        }
+        .btn-secondary:hover { box-shadow: 0 5px 20px rgba(108,117,125,0.4); }
+        .chart-container {
+            position: relative;
+            height: 400px;
+            width: 100%;
+        }
+        .force-plot-container {
+            background: #fafafa;
+            border-radius: 12px;
+            padding: 20px;
+            overflow-x: auto;
+            min-height: 200px;
+        }
+        .two-col {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 25px;
+        }
+        @media (max-width: 900px) {
+            .two-col { grid-template-columns: 1fr; }
+        }
+        .form-row {
+            display: flex;
+            gap: 15px;
+            align-items: center;
+            flex-wrap: wrap;
+            margin-bottom: 15px;
+        }
+        .form-row label { font-weight: 600; min-width: 120px; }
+        .form-row input, .form-row select {
+            flex: 1;
+            padding: 8px 14px;
+            border: 1px solid #ccc;
+            border-radius: 6px;
+            font-size: 0.95rem;
+            min-width: 150px;
+        }
+        .message {
+            padding: 12px 20px;
+            border-radius: 8px;
+            margin-bottom: 15px;
+            font-size: 0.95rem;
+        }
+        .msg-info { background: #d1ecf1; color: #0c5460; border: 1px solid #bee5eb; }
+        .msg-success { background: #d4edda; color: #155724; border: 1px solid #c3e6cb; }
+        .msg-error { background: #f8d7da; color: #721c24; border: 1px solid #f5c6cb; }
+        .loading {
+            display: inline-block;
+            width: 16px;
+            height: 16px;
+            border: 2px solid #fff;
+            border-top-color: transparent;
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+            vertical-align: middle;
+            margin-right: 6px;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .section-title {
+            font-size: 1.1rem;
+            font-weight: 600;
+            margin: 15px 0 10px;
+            color: #555;
+        }
+        .feature-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.9rem;
+        }
+        .feature-table th, .feature-table td {
+            padding: 8px 12px;
+            text-align: left;
+            border-bottom: 1px solid #eee;
+        }
+        .feature-table th {
+            background: #f8f9ff;
+            font-weight: 600;
+            color: #555;
+        }
+        .feature-table tr:hover { background: #f8f9ff; }
+        .force-svg-wrap {
+            width: 100%;
+            overflow-x: auto;
+            padding: 20px 0;
+        }
+        .cf-section {
+            margin-top: 20px;
+            padding-top: 20px;
+            border-top: 2px solid #f0f0f0;
+        }
+        .cf-feature-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+            gap: 12px;
+            max-height: 400px;
+            overflow-y: auto;
+            padding: 10px;
+            background: #fafafa;
+            border-radius: 10px;
+        }
+        .cf-feature-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 8px 12px;
+            background: white;
+            border-radius: 6px;
+            border: 1px solid #e5e5e5;
+            transition: all 0.2s;
+        }
+        .cf-feature-item:hover { border-color: #667eea; }
+        .cf-feature-item label {
+            font-size: 0.85rem;
+            font-weight: 600;
+            color: #555;
+            min-width: 110px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .cf-feature-item input {
+            flex: 1;
+            padding: 6px 10px;
+            border: 1px solid #ccc;
+            border-radius: 5px;
+            font-size: 0.85rem;
+            min-width: 0;
+        }
+        .cf-feature-item.changed {
+            background: #fff9e6;
+            border-color: #f0b429;
+        }
+        .cf-feature-item .reset-btn {
+            background: none;
+            border: none;
+            color: #999;
+            cursor: pointer;
+            font-size: 1.1rem;
+            padding: 2px 6px;
+            border-radius: 4px;
+        }
+        .cf-feature-item .reset-btn:hover { background: #eee; color: #333; }
+        .cf-result-box {
+            background: #f8f9ff;
+            border-radius: 10px;
+            padding: 16px;
+            margin-top: 15px;
+        }
+        .cf-prediction-row {
+            display: flex;
+            justify-content: space-around;
+            align-items: center;
+            margin-bottom: 15px;
+        }
+        .cf-pred-item {
+            text-align: center;
+            padding: 12px 20px;
+            border-radius: 10px;
+            flex: 1;
+            margin: 0 8px;
+        }
+        .cf-pred-orig { background: #e8f4fd; border: 2px solid #5dade2; }
+        .cf-pred-mod { background: #fde8e8; border: 2px solid #e74c3c; }
+        .cf-pred-arrow { font-size: 2rem; color: #999; }
+        .cf-pred-label { font-size: 0.8rem; color: #666; margin-bottom: 4px; }
+        .cf-pred-value { font-size: 1.6rem; font-weight: 700; }
+        .cf-pred-delta { font-size: 0.9rem; margin-top: 4px; }
+        .cf-shap-compare {
+            margin-top: 15px;
+        }
+        .cf-shap-row {
+            display: flex;
+            align-items: center;
+            padding: 5px 0;
+            border-bottom: 1px solid #eee;
+            font-size: 0.82rem;
+        }
+        .cf-shap-row .fname { width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+        .cf-shap-row .bar-area { flex: 1; height: 18px; background: #f0f0f0; border-radius: 3px; position: relative; margin: 0 8px; }
+        .cf-shap-row .bar-orig { position: absolute; top: 0; height: 9px; border-radius: 3px 3px 0 0; opacity: 0.7; }
+        .cf-shap-row .bar-mod { position: absolute; bottom: 0; height: 9px; border-radius: 0 0 3px 3px; opacity: 0.7; }
+        .cf-shap-row .bar-diff { font-size: 0.75rem; width: 60px; text-align: right; }
+        .cf-changed-badge {
+            display: inline-block;
+            background: #f0b429;
+            color: white;
+            padding: 2px 8px;
+            border-radius: 10px;
+            font-size: 0.75rem;
+            margin-left: 8px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🔍 SHAP 模型解释器</h1>
+            <p>上传 Scikit-learn 模型与测试数据，可视化特征贡献度</p>
+        </div>
+
+        <div id="message-area"></div>
+
+        <div class="card">
+            <h2>📤 文件上传</h2>
+            <div class="upload-area">
+                <div class="upload-group" id="model-upload-group">
+                    <label for="model-file">
+                        <div class="icon">🧠</div>
+                        <div><strong>模型文件 (.pkl)</strong></div>
+                        <div style="font-size:0.8rem;color:#999;margin-top:4px;">点击选择 pickle 文件</div>
+                    </label>
+                    <input type="file" id="model-file" accept=".pkl,.pickle,.sav">
+                    <div class="file-name" id="model-file-name">未选择文件</div>
+                </div>
+                <div class="upload-group" id="csv-upload-group">
+                    <label for="csv-file">
+                        <div class="icon">📊</div>
+                        <div><strong>测试数据 CSV</strong></div>
+                        <div style="font-size:0.8rem;color:#999;margin-top:4px;">点击选择 CSV 文件</div>
+                    </label>
+                    <input type="file" id="csv-file" accept=".csv">
+                    <div class="file-name" id="csv-file-name">未选择文件</div>
+                </div>
+                <div class="upload-group" id="train-csv-upload-group">
+                    <label for="train-csv-file">
+                        <div class="icon">📚</div>
+                        <div><strong>训练数据 CSV (可选)</strong></div>
+                        <div style="font-size:0.8rem;color:#999;margin-top:4px;">若模型未训练需上传</div>
+                    </label>
+                    <input type="file" id="train-csv-file" accept=".csv">
+                    <div class="file-name" id="train-csv-file-name">未选择文件</div>
+                </div>
+            </div>
+
+            <div class="form-row">
+                <label>目标列名：</label>
+                <input type="text" id="target-column" placeholder="例如: target, label, price">
+                <label>样本索引：</label>
+                <input type="number" id="sample-index" value="0" min="0" style="max-width:100px;">
+            </div>
+
+            <div id="status-display" style="margin-bottom:15px; font-size:0.9rem;"></div>
+
+            <button class="btn" id="train-btn" onclick="trainModel()" style="display:none;">🎓 训练模型</button>
+            <button class="btn" id="explain-btn" onclick="runExplain()">📊 运行 SHAP 解释</button>
+            <button class="btn btn-secondary" onclick="checkStatus()">🔄 刷新状态</button>
+        </div>
+
+        <div class="two-col">
+            <div class="card">
+                <h2>🌐 全局特征重要性</h2>
+                <div class="chart-container">
+                    <canvas id="global-chart"></canvas>
+                </div>
+                <div id="global-placeholder" style="text-align:center;padding:60px;color:#aaa;">
+                    运行解释后将显示特征重要性排序
+                </div>
+            </div>
+
+            <div class="card">
+                <h2>⚡ 单样本力图 (Force Plot)</h2>
+                <div id="force-plot-area">
+                    <div class="force-plot-container" id="force-plot-container">
+                        <div style="text-align:center;padding:50px;color:#aaa;">
+                            运行解释后将显示单样本特征贡献力图
+                        </div>
+                    </div>
+                </div>
+                <div id="force-info" style="margin-top:10px;font-size:0.85rem;color:#666;"></div>
+            </div>
+        </div>
+
+        <div class="card">
+            <h2>🔄 反事实解释
+                <span style="font-size:0.8rem;font-weight:400;color:#999;margin-left:10px;">修改特征值，观察预测结果如何变化</span>
+            </h2>
+            <div class="form-row">
+                <label>样本索引：</label>
+                <input type="number" id="cf-sample-index" value="0" min="0" style="max-width:100px;">
+                <button class="btn btn-secondary" onclick="loadCfSample()">📋 加载样本</button>
+                <button class="btn" id="cf-compute-btn" onclick="computeCounterfactual()" disabled>🔍 计算反事实</button>
+                <button class="btn btn-secondary" onclick="resetCfChanges()">↺ 重置修改</button>
+            </div>
+            <div id="cf-feature-area" style="margin-top:10px;">
+                <div style="text-align:center;padding:40px;color:#aaa;">
+                    请先上传模型和测试数据，点击"加载样本"开始
+                </div>
+            </div>
+            <div id="cf-result-area" style="display:none;"></div>
+        </div>
+    </div>
+
+    <script>
+        let globalChart = null;
+        let shapForcePlot = null;
+        let currentExplanation = null;
+
+        function showMessage(text, type = 'info') {
+            const area = document.getElementById('message-area');
+            const cls = type === 'success' ? 'msg-success' : type === 'error' ? 'msg-error' : 'msg-info';
+            area.innerHTML = `<div class="message ${cls}">${text}</div>`;
+            setTimeout(() => { area.innerHTML = ''; }, 5000);
+        }
+
+        function checkStatus() {
+            fetch('/api/status')
+                .then(r => r.json())
+                .then(data => {
+                    let html = '<strong>当前状态：</strong>';
+                    html += `<span class="status-badge ${data.model_exists ? 'status-ok' : 'status-err'}">模型: ${data.model_exists ? '✓' : '✗'}</span>`;
+                    if (data.model_type) html += `<span class="status-badge status-ok">${data.model_type}</span>`;
+                    if (data.is_trained) html += `<span class="status-badge status-ok">已训练</span>`;
+                    else if (data.model_exists) html += `<span class="status-badge status-warn">未训练</span>`;
+                    html += `<span class="status-badge ${data.csv_exists ? 'status-ok' : 'status-err'}">测试数据: ${data.csv_exists ? '✓' : '✗'}</span>`;
+                    html += `<span class="status-badge ${data.train_csv_exists ? 'status-ok' : 'status-err'}">训练数据: ${data.train_csv_exists ? '✓' : '✗'}</span>`;
+                    document.getElementById('status-display').innerHTML = html;
+
+                    const trainBtn = document.getElementById('train-btn');
+                    if (data.model_exists && !data.is_trained && data.train_csv_exists) {
+                        trainBtn.style.display = 'inline-block';
+                    } else {
+                        trainBtn.style.display = 'none';
+                    }
+                })
+                .catch(err => showMessage('状态检查失败: ' + err, 'error'));
+        }
+
+        document.getElementById('model-file').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+            document.getElementById('model-file-name').textContent = file.name;
+            const fd = new FormData();
+            fd.append('model', file);
+            fetch('/api/upload-model', { method: 'POST', body: fd })
+                .then(r => r.json())
+                .then(data => {
+                    if (data.error) showMessage(data.error, 'error');
+                    else showMessage(data.message + (data.is_trained ? ' (已训练)' : ' (未训练)'), 'success');
+                    checkStatus();
+                })
+                .catch(err => showMessage('上传失败: ' + err, 'error'));
+        });
+
+        document.getElementById('csv-file').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+            document.getElementById('csv-file-name').textContent = file.name;
+            const fd = new FormData();
+            fd.append('csv', file);
+            fetch('/api/upload-csv', { method: 'POST', body: fd })
+                .then(r => r.json())
+                .then(data => {
+                    if (data.error) showMessage(data.error, 'error');
+                    else showMessage(data.message + ` (${data.rows} 行, ${data.columns.length} 列)`, 'success');
+                    checkStatus();
+                })
+                .catch(err => showMessage('上传失败: ' + err, 'error'));
+        });
+
+        document.getElementById('train-csv-file').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+            document.getElementById('train-csv-file-name').textContent = file.name;
+            const fd = new FormData();
+            fd.append('csv', file);
+            fetch('/api/upload-train-csv', { method: 'POST', body: fd })
+                .then(r => r.json())
+                .then(data => {
+                    if (data.error) showMessage(data.error, 'error');
+                    else showMessage(data.message + ` (${data.rows} 行, ${data.columns.length} 列)`, 'success');
+                    checkStatus();
+                })
+                .catch(err => showMessage('上传失败: ' + err, 'error'));
+        });
+
+        function trainModel() {
+            const targetCol = document.getElementById('target-column').value.trim();
+            if (!targetCol) {
+                showMessage('请先输入目标列名', 'error');
+                return;
+            }
+            const btn = document.getElementById('train-btn');
+            btn.disabled = true;
+            btn.innerHTML = '<span class="loading"></span>训练中...';
+            fetch('/api/train', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ target_column: targetCol })
+            })
+                .then(r => r.json())
+                .then(data => {
+                    btn.disabled = false;
+                    btn.innerHTML = '🎓 训练模型';
+                    if (data.error) showMessage(data.error, 'error');
+                    else {
+                        let msg = data.message + ` (${data.feature_count} 个特征)`;
+                        if (data.encoded_columns && data.encoded_columns.length > 0) {
+                            msg += ` · 自动编码 ${data.encoded_columns.length} 个分类特征`;
+                        }
+                        showMessage(msg, 'success');
+                    }
+                    checkStatus();
+                })
+                .catch(err => {
+                    btn.disabled = false;
+                    btn.innerHTML = '🎓 训练模型';
+                    showMessage('训练失败: ' + err, 'error');
+                });
+        }
+
+        function runExplain() {
+            const btn = document.getElementById('explain-btn');
+            btn.disabled = true;
+            btn.innerHTML = '<span class="loading"></span>计算中...';
+
+            const targetCol = document.getElementById('target-column').value.trim();
+            const sampleIndex = parseInt(document.getElementById('sample-index').value) || 0;
+
+            fetch('/api/explain', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    target_column: targetCol || null,
+                    sample_index: sampleIndex
+                })
+            })
+                .then(r => r.json())
+                .then(data => {
+                    btn.disabled = false;
+                    btn.innerHTML = '📊 运行 SHAP 解释';
+                    if (data.error) {
+                        showMessage(data.error, 'error');
+                        return;
+                    }
+                    currentExplanation = data;
+                    renderGlobalChart(data.global_importance);
+                    renderForcePlot(data.force_plot);
+                    let msg = 'SHAP 解释计算完成！';
+                    if (data.encoded_columns && data.encoded_columns.length > 0) {
+                        msg += ` (自动编码 ${data.encoded_columns.length} 个分类特征: ${data.encoded_columns.join(', ')})`;
+                    }
+                    showMessage(msg, 'success');
+                })
+                .catch(err => {
+                    btn.disabled = false;
+                    btn.innerHTML = '📊 运行 SHAP 解释';
+                    showMessage('解释失败: ' + err, 'error');
+                });
+        }
+
+        function renderGlobalChart(importance) {
+            document.getElementById('global-placeholder').style.display = 'none';
+            const features = importance.features.slice(0, 30).reverse();
+            const values = importance.importance.slice(0, 30).reverse();
+
+            if (globalChart) globalChart.destroy();
+
+            const ctx = document.getElementById('global-chart').getContext('2d');
+            globalChart = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: features,
+                    datasets: [{
+                        label: 'Mean |SHAP value|',
+                        data: values,
+                        backgroundColor: features.map((_, i) => {
+                            const ratio = i / features.length;
+                            return `rgba(${Math.round(102 + ratio * 114)}, ${Math.round(126 - ratio * 30)}, ${Math.round(234 - ratio * 114)}, 0.85)`;
+                        }),
+                        borderRadius: 4,
+                        borderSkipped: false,
+                    }]
+                },
+                options: {
+                    indexAxis: 'y',
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { display: false },
+                        title: {
+                            display: true,
+                            text: '全局特征重要性 (Top 30 by |SHAP|)',
+                            font: { size: 14, weight: 'bold' }
+                        },
+                        tooltip: {
+                            callbacks: {
+                                label: (c) => `|SHAP|: ${c.parsed.x.toFixed(6)}`
+                            }
+                        }
+                    },
+                    scales: {
+                        x: { title: { display: true, text: 'Mean |SHAP value| (特征重要性)' } },
+                        y: { title: { display: true, text: '特征' } }
+                    }
+                }
+            });
+        }
+
+        function renderForcePlot(forceData) {
+            const container = document.getElementById('force-plot-container');
+
+            const ev = forceData.expected_value;
+            const sv = forceData.shap_values;
+            const fn = forceData.feature_names;
+            const fv = forceData.feature_values;
+
+            const topN = 10;
+            const absSv = sv.map(Math.abs);
+            const sortedIdx = absSv.map((v, i) => i).sort((a, b) => absSv[b] - absSv[a]);
+            const topIdx = sortedIdx.slice(0, topN);
+
+            const sortedSv = topIdx.map(i => sv[i]);
+            const sortedFn = topIdx.map(i => fn[i]);
+            const sortedFv = topIdx.map(i => fv[i]);
+
+            const totalEffect = sortedSv.reduce((a, b) => a + b, 0);
+            const bars = sortedFn.map((name, i) => {
+                const val = sortedSv[i];
+                const fval = sortedFv[i];
+                const width = Math.abs(val) / (Math.max(...sortedSv.map(Math.abs)) + 1e-10) * 45 + 15;
+                const color = val >= 0 ? '#e74c3c' : '#3498db';
+                const direction = val >= 0 ? 'left' : 'right';
+                return { name, val, fval, width, color, direction };
+            });
+
+            let html = '<div style="padding:10px;font-size:0.85rem;">';
+            html += `<div style="margin-bottom:12px;">`;
+            html += `<span style="background:#ecf0f1;padding:4px 10px;border-radius:4px;font-weight:600;">基值: ${ev.toFixed(4)}</span>`;
+            html += `<span style="margin-left:10px;background:#2ecc71;color:white;padding:4px 10px;border-radius:4px;font-weight:600;">预测值: ${forceData.prediction}</span>`;
+            html += `<span style="margin-left:10px;color:#888;">样本 ${forceData.sample_index} / ${forceData.total_samples}</span>`;
+            html += `</div>`;
+
+            html += '<div style="background:white;border:1px solid #ddd;border-radius:8px;padding:15px;">';
+            html += '<div style="display:flex;justify-content:space-between;margin-bottom:10px;font-size:0.8rem;">';
+            html += '<span style="color:#3498db;font-weight:600;">← 推低预测</span>';
+            html += '<span style="color:#e74c3c;font-weight:600;">推高预测 →</span>';
+            html += '</div>';
+
+            const center = 50;
+            const scale = 40;
+
+            bars.forEach((bar, i) => {
+                const barWidth = Math.abs(bar.val) / (Math.max(...sortedSv.map(Math.abs)) + 1e-10) * scale;
+                let leftPct, widthPct;
+                if (bar.val >= 0) {
+                    leftPct = center;
+                    widthPct = barWidth;
+                } else {
+                    leftPct = center - barWidth;
+                    widthPct = barWidth;
+                }
+                html += `<div style="display:flex;align-items:center;margin-bottom:6px;font-size:0.8rem;">`;
+                html += `<div style="width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${bar.name} = ${bar.fval}">${bar.name} = ${bar.fval}</div>`;
+                html += `<div style="flex:1;height:22px;background:#f8f9fa;border-radius:4px;position:relative;">`;
+                html += `<div style="position:absolute;top:2px;left:${center}%;width:1px;height:18px;background:#999;"></div>`;
+                html += `<div style="position:absolute;top:2px;left:${leftPct}%;width:${widthPct}%;height:18px;background:${bar.color};border-radius:3px;opacity:0.85;" title="${bar.name}: ${bar.val.toFixed(4)}"></div>`;
+                html += `</div>`;
+                html += `<div style="width:80px;text-align:right;font-weight:600;color:${bar.color};">${bar.val >= 0 ? '+' : ''}${bar.val.toFixed(4)}</div>`;
+                html += `</div>`;
+            });
+
+            html += '</div>';
+
+            html += '<div style="margin-top:12px;padding:8px;background:#f8f9fa;border-radius:6px;font-size:0.8rem;">';
+            html += `<strong>特征总效应:</strong> ${totalEffect >= 0 ? '+' : ''}${totalEffect.toFixed(4)}`;
+            html += ` &nbsp; | &nbsp; <strong>基值 + 总效应:</strong> ${(ev + totalEffect).toFixed(4)}`;
+            html += ` &nbsp; ≈ <strong>预测值:</strong> ${forceData.prediction}`;
+            html += '</div>';
+
+            html += '</div>';
+
+            container.innerHTML = html;
+
+            const info = document.getElementById('force-info');
+            info.innerHTML = `样本索引: <strong>${forceData.sample_index}</strong> | 总样本数: ${forceData.total_samples} | 显示 Top ${topN} 重要特征 (按 |SHAP| 排序)`;
+        }
+
+        document.getElementById('sample-index').addEventListener('change', function() {
+            if (currentExplanation) runExplain();
+        });
+
+        let cfOriginalValues = {};
+        let cfFeatureNames = [];
+
+        function loadCfSample() {
+            const targetCol = document.getElementById('target-column').value.trim();
+            const sampleIndex = parseInt(document.getElementById('cf-sample-index').value) || 0;
+
+            fetch('/api/explain', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    target_column: targetCol || null,
+                    sample_index: sampleIndex
+                })
+            })
+                .then(r => r.json())
+                .then(data => {
+                    if (data.error) {
+                        showMessage(data.error, 'error');
+                        return;
+                    }
+                    const force = data.force_plot;
+                    cfFeatureNames = force.feature_names;
+                    cfOriginalValues = {};
+                    cfFeatureNames.forEach((name, i) => {
+                        cfOriginalValues[name] = force.feature_values[i];
+                    });
+                    renderCfFeatureGrid();
+                    document.getElementById('cf-compute-btn').disabled = false;
+                    document.getElementById('cf-result-area').style.display = 'none';
+                    showMessage(`样本 ${sampleIndex} 已加载，共 ${cfFeatureNames.length} 个特征`, 'success');
+                })
+                .catch(err => showMessage('加载样本失败: ' + err, 'error'));
+        }
+
+        function renderCfFeatureGrid() {
+            const area = document.getElementById('cf-feature-area');
+            let html = '<div class="cf-feature-grid">';
+            cfFeatureNames.forEach(name => {
+                const val = cfOriginalValues[name];
+                html += `<div class="cf-feature-item" data-feature="${name}">
+                    <label title="${name}">${name}</label>
+                    <input type="text" value="${val}" data-original="${val}" onchange="onCfFeatureChange(this)" onfocus="this.select()">
+                    <button class="reset-btn" onclick="resetCfFeature(this)" title="重置">↺</button>
+                </div>`;
+            });
+            html += '</div>';
+            area.innerHTML = html;
+        }
+
+        function onCfFeatureChange(input) {
+            const item = input.closest('.cf-feature-item');
+            if (input.value !== input.dataset.original) {
+                item.classList.add('changed');
+            } else {
+                item.classList.remove('changed');
+            }
+        }
+
+        function resetCfFeature(btn) {
+            const item = btn.closest('.cf-feature-item');
+            const input = item.querySelector('input');
+            input.value = input.dataset.original;
+            item.classList.remove('changed');
+        }
+
+        function resetCfChanges() {
+            document.querySelectorAll('.cf-feature-item').forEach(item => {
+                const input = item.querySelector('input');
+                if (input) {
+                    input.value = input.dataset.original;
+                    item.classList.remove('changed');
+                }
+            });
+            document.getElementById('cf-result-area').style.display = 'none';
+        }
+
+        function computeCounterfactual() {
+            const targetCol = document.getElementById('target-column').value.trim();
+            const sampleIndex = parseInt(document.getElementById('cf-sample-index').value) || 0;
+
+            const modifiedFeatures = {};
+            document.querySelectorAll('.cf-feature-item').forEach(item => {
+                const input = item.querySelector('input');
+                if (input && input.value !== input.dataset.original) {
+                    modifiedFeatures[item.dataset.feature] = input.value;
+                }
+            });
+
+            if (Object.keys(modifiedFeatures).length === 0) {
+                showMessage('请先修改至少一个特征值', 'warn');
+                return;
+            }
+
+            const btn = document.getElementById('cf-compute-btn');
+            btn.disabled = true;
+            btn.innerHTML = '<span class="loading"></span>计算中...';
+
+            fetch('/api/counterfactual', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    target_column: targetCol || null,
+                    sample_index: sampleIndex,
+                    modified_features: modifiedFeatures
+                })
+            })
+                .then(r => r.json())
+                .then(data => {
+                    btn.disabled = false;
+                    btn.innerHTML = '🔍 计算反事实';
+                    if (data.error) {
+                        showMessage(data.error, 'error');
+                        return;
+                    }
+                    renderCfResult(data);
+                    showMessage(`反事实计算完成！修改了 ${data.changed_features.length} 个特征`, 'success');
+                })
+                .catch(err => {
+                    btn.disabled = false;
+                    btn.innerHTML = '🔍 计算反事实';
+                    showMessage('反事实计算失败: ' + err, 'error');
+                });
+        }
+
+        function renderCfResult(data) {
+            const orig = data.original;
+            const mod = data.modified;
+            const resultArea = document.getElementById('cf-result-area');
+
+            let html = '<div class="cf-section">';
+            html += '<h3 style="font-size:1.1rem;margin-bottom:12px;color:#444;">📊 预测结果对比</h3>';
+            html += '<div class="cf-prediction-row">';
+            html += `<div class="cf-pred-item cf-pred-orig">
+                <div class="cf-pred-label">原始预测</div>
+                <div class="cf-pred-value">${orig.prediction}</div>
+                <div class="cf-pred-delta" style="color:#2980b9;">基值 ${orig.expected_value.toFixed(4)}</div>
+            </div>`;
+            html += '<div class="cf-pred-arrow">→</div>';
+            const deltaText = data.prediction_changed
+                ? `<span class="cf-changed-badge">预测已改变!</span>`
+                : `<span style="color:#27ae60;">预测不变</span>`;
+            html += `<div class="cf-pred-item cf-pred-mod">
+                <div class="cf-pred-label">修改后预测</div>
+                <div class="cf-pred-value">${mod.prediction}</div>
+                <div class="cf-pred-delta">${deltaText}</div>
+            </div>`;
+            html += '</div>';
+
+            if (data.changed_features.length > 0) {
+                html += '<h3 style="font-size:1.1rem;margin-bottom:10px;color:#444;">✏️ 修改的特征</h3>';
+                html += '<table class="feature-table"><thead><tr><th>特征</th><th>原始值</th><th>修改后</th></tr></thead><tbody>';
+                data.changed_features.forEach(cf => {
+                    html += `<tr><td><strong>${cf.feature}</strong></td><td>${cf.original}</td><td style="color:#e74c3c;font-weight:600;">${cf.modified}</td></tr>`;
+                });
+                html += '</tbody></table>';
+            }
+
+            html += '<h3 style="font-size:1.1rem;margin:15px 0 10px;color:#444;">🔥 SHAP 值变化 (Top 10)</h3>';
+            html += '<div class="cf-shap-compare">';
+
+            const absDiff = data.shap_diff.map(Math.abs);
+            const sortedIdx = absDiff.map((v, i) => i).sort((a, b) => absDiff[b] - absDiff[a]);
+            const topIdx = sortedIdx.slice(0, 10);
+
+            const maxAbsOrig = Math.max(...orig.shap_values.map(Math.abs), 1e-10);
+            const maxAbsMod = Math.max(...mod.shap_values.map(Math.abs), 1e-10);
+
+            topIdx.forEach(idx => {
+                const name = orig.feature_names[idx];
+                const origShap = orig.shap_values[idx];
+                const modShap = mod.shap_values[idx];
+                const diff = data.shap_diff[idx];
+
+                const origWidth = Math.abs(origShap) / maxAbsOrig * 48;
+                const modWidth = Math.abs(modShap) / maxAbsMod * 48;
+
+                const origColor = origShap >= 0 ? 'rgba(93,173,226,0.85)' : 'rgba(175,122,197,0.85)';
+                const modColor = modShap >= 0 ? 'rgba(231,76,60,0.85)' : 'rgba(127,179,213,0.85)';
+
+                const diffColor = diff >= 0 ? '#27ae60' : '#c0392b';
+                const diffSign = diff >= 0 ? '+' : '';
+
+                html += `<div class="cf-shap-row">
+                    <div class="fname" title="${name}">${name}</div>
+                    <div class="bar-area">
+                        <div class="bar-orig" style="left:${origShap >= 0 ? 50 : 50 - origWidth}%;width:${origWidth}%;background:${origColor};"></div>
+                        <div class="bar-mod" style="left:${modShap >= 0 ? 50 : 50 - modWidth}%;width:${modWidth}%;background:${modColor};"></div>
+                    </div>
+                    <div class="bar-diff" style="color:${diffColor};font-weight:600;">${diffSign}${diff.toFixed(4)}</div>
+                </div>`;
+            });
+
+            html += '</div>';
+
+            html += '<div style="margin-top:12px;padding:8px;background:#f8f9fa;border-radius:6px;font-size:0.82rem;color:#666;">';
+            html += '<span style="display:inline-block;width:10px;height:10px;background:rgba(93,173,226,0.85);border-radius:2px;margin-right:4px;"></span>原始 SHAP';
+            html += '<span style="display:inline-block;width:10px;height:10px;background:rgba(231,76,60,0.85);border-radius:2px;margin:0 4px 0 16px;"></span>修改后 SHAP';
+            html += '</div>';
+
+            html += '</div>';
+            resultArea.innerHTML = html;
+            resultArea.style.display = 'block';
+        }
+
+        checkStatus();
+    </script>
+</body>
+</html>
